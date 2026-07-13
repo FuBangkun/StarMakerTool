@@ -1,4 +1,4 @@
-import type { BodyData, CelestialType, ProjectEntry } from "./types";
+import type { BodyData, CelestialType, ExtraLangEntry, ProjectEntry } from "./types";
 import { buildPreview } from "./preview";
 
 export function parseFloat(value: string, fallback = 0): number {
@@ -64,7 +64,7 @@ function langEntries(type: CelestialType, d: BodyData): { zh: string[]; en: stri
   return { zh, en };
 }
 
-export function buildExportEntries(entries: ProjectEntry[], globalData: { extraLangEntries: string; packDescription: string }): ZipEntry[] {
+export function buildExportEntries(entries: ProjectEntry[], globalData: { extraLangEntries: ExtraLangEntry[]; packDescription: string }): ZipEntry[] {
   const result: ZipEntry[] = [];
   const allZh: string[] = [];
   const allEn: string[] = [];
@@ -78,9 +78,10 @@ export function buildExportEntries(entries: ProjectEntry[], globalData: { extraL
     allEn.push(...langs.en);
   }
 
-  const extraLines = globalData.extraLangEntries ? globalData.extraLangEntries.split("\n").filter(Boolean) : [];
-  allZh.push(...extraLines);
-  allEn.push(...extraLines);
+  globalData.extraLangEntries.forEach(item => {
+    if (item.key && item.zh) allZh.push(`${item.key}=${item.zh}`);
+    if (item.key && item.en) allEn.push(`${item.key}=${item.en}`);
+  });
 
   if (allZh.length > 0) {
     result.push({ path: "assets/starsources/lang/zh_cn.lang", content: allZh.join("\n") + "\n" });

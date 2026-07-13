@@ -188,7 +188,6 @@ fn read_zip_file(zip_path: String, file_path: String) -> Result<Vec<u8>, String>
     let file = fs::File::open(&target_path).map_err(|error| format!("打开 zip 失败: {error}"))?;
     let mut archive = ZipArchive::new(file).map_err(|error| format!("读取 zip 失败: {error}"))?;
 
-    // 在 ZIP 内寻找指定文件
     let mut zip_file = archive.by_name(&file_path).map_err(|error| format!("找不到文件: {error}"))?;
     
     let mut content = Vec::new();

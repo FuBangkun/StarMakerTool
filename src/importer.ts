@@ -1,4 +1,4 @@
-import type { BodyData, CelestialType, ExtraStar, ProjectEntry } from "./types";
+import type { BodyData, CelestialType, ExtraLangEntry, ExtraStar, ProjectEntry } from "./types";
 import { DEFAULT_BODY } from "./types";
 
 function n(v: unknown, fallback = "0"): string {
@@ -141,14 +141,15 @@ export function parseJsonToBodyData(type: CelestialType, raw: any): BodyData {
         starBrightness: n(raw.star_brightness),
         tier: n(raw.tier),
         stars: [{ name: "", starSize: n(raw.sun_size), starType: "0", starColor: "0" }],
-        stoneBlock: Array.isArray(raw.asteroid_blocks) ? n(raw.asteroid_blocks[0], "minecraft:stone") : "minecraft:stone",
-        oreBlock: raw.oregen?.[0]?.ore_block ?? "minecraft:dirt",
+        stoneBlock: Array.isArray(raw.asteroid_blocks) ? raw.asteroid_blocks.join(",") : n(raw.asteroid_blocks, "minecraft:stone"),
+        oreBlock: Array.isArray(raw.oregen) ? raw.oregen.map((ore: any) => ore.ore_block).filter(Boolean).join(",") : "minecraft:dirt",
         solarRadiation: b(raw.solar_radiation),
         unreachable: b(raw.unreachable),
       };
     }
 
     case "biome": {
+      const firstOre = raw.oregen?.[0] || {};
       const ore = raw.oregen?.[0] || {};
       const grass = raw.grassgen?.[0] || {};
       const wc = raw.water_color || [];
@@ -173,7 +174,7 @@ export function parseJsonToBodyData(type: CelestialType, raw: any): BodyData {
         grassB: n(gc[2], "0"),
         surfaceBlock: n(raw.surface_block),
         subsurfaceBlock: n(raw.subsurface_block),
-        oreBlock: n(ore.ore_block),
+        oreBlock: Array.isArray(raw.oregen) ? raw.oregen.map((ore: any) => ore.ore_block).filter(Boolean).join(",") : n(firstOre.ore_block, ""),
         replacedBlock: n(ore.replaced_block),
         blockCount: n(ore.block_count),
         minY: n(ore.minY),
@@ -246,15 +247,14 @@ export function parseScannedEntries(
 }
 
 export function applyLangFiles(
-  files: Array<{ relative_path: string; content: string }>,
+  files: Array<{ relative_path: string; content: string }>, 
   entries: ProjectEntry[]
-): { updatedEntries: ProjectEntry[]; extraLang: string } {
+): { updatedEntries: ProjectEntry[]; extraLangEntries: ExtraLangEntry[] } {
   const zhFile = files.find((f) => f.relative_path.endsWith("zh_cn.lang"));
   const enFile = files.find((f) => f.relative_path.endsWith("en_us.lang"));
 
-  const extraLines: string[] = [];
+  const extraMap = new Map<string, { en: string; zh: string }>();
   const entryMap = new Map<string, ProjectEntry>();
-  
   const knownGeneratedKeys = new Set<string>();
 
   entries.forEach((e) => {
@@ -275,13 +275,11 @@ export function applyLangFiles(
     }
   });
 
-  const parseLang = (content: string, isZh: boolean) => {
-    const lines = content.split(/\r?\n/);
-    for (const line of lines) {
-      if (!line.trim() || !line.includes("=")) continue;
-      const [rawKey, ...valParts] = line.split("=");
-      const val = valParts.join("=").trim();
-      const key = rawKey.trim();
+  const processFile = (content: string, lang: 'zh' | 'en') => {
+    content.split(/\r?\n/).forEach(line => {
+      if (!line.trim() || !line.includes("=")) return;
+      const [key, ...val] = line.split("=").map(s => s.trim());
+      const value = val.join("=");
 
       let matchName = key;
       if (key.startsWith("solarsystem.")) matchName = key.replace("solarsystem.", "");
@@ -289,25 +287,27 @@ export function applyLangFiles(
       else if (key.startsWith("moon.")) matchName = key.replace("moon.", "");
 
       const targetEntry = entryMap.get(matchName);
-      
       if (targetEntry) {
-        if (isZh) targetEntry.data.langZh = val;
-        else targetEntry.data.langEn = val;
-      } else {
-        if (!knownGeneratedKeys.has(key)) {
-          extraLines.push(line);
-        }
+        if (lang === 'zh') targetEntry.data.langZh = value;
+        else targetEntry.data.langEn = value;
+      } else if (!knownGeneratedKeys.has(key)) {
+        const existing = extraMap.get(key) || { en: "", zh: "" };
+        existing[lang] = value;
+        extraMap.set(key, existing);
       }
-    }
+    });
   };
 
-  if (enFile) parseLang(enFile.content, false);
-  if (zhFile) parseLang(zhFile.content, true);
+  if (enFile) processFile(enFile.content, 'en');
+  if (zhFile) processFile(zhFile.content, 'zh');
 
-  return { 
-    updatedEntries: entries, 
-    extraLang: Array.from(new Set(extraLines)).join("\n") 
-  };
+  const extraLangEntries: ExtraLangEntry[] = Array.from(extraMap.entries()).map(([key, val]) => ({
+    key,
+    en: val.en,
+    zh: val.zh
+  }));
+
+  return { updatedEntries: entries, extraLangEntries };
 }
 
 export function extractPackDescription(files: Array<{ relative_path: string; content: string }>): string {

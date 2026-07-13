@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { For, Show, createEffect, createMemo, createSignal, JSX, Switch, Match } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, JSX, Switch, Match, Index } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 
 import {
@@ -17,17 +17,19 @@ import FolderOpenIcon from "@suid/icons-material/FolderOpen";
 import SaveIcon from "@suid/icons-material/Save";
 import SettingsIcon from "@suid/icons-material/Settings";
 
-import type { BodyData, CelestialType, ExtraStar, ProjectEntry } from "./types";
+import type { BodyData, CelestialType, ExtraLangEntry, ExtraStar, ProjectEntry } from "./types";
 import { TYPE_OPTIONS, createEntry } from "./types";
 import { buildPreview } from "./preview";
 import { applyLangFiles, extractPackDescription, parseScannedEntries } from "./importer";
 
-import { ColorPickerField, Field, SelectField, Toggle } from "./components";
+import { ColorPickerField, CreateBodyDialog, Field, MultiTagField, SelectField, Toggle } from "./components";
 import { buildExportEntries, buildValidTexturePaths } from "./utils";
 
 function App() {
   const [entries, setEntries] = createStore<ProjectEntry[]>([]);
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
+  const [createDialogOpen, setCreateDialogOpen] = createSignal(false);
+  const [, setPendingType] = createSignal<CelestialType>("planet");
   const [archive, setArchive] = createStore({
     path: "" as string | null,
     status: "尚未选择 resourcepacks 文件夹",
@@ -38,7 +40,7 @@ function App() {
   });
 
   const [anchorEl, setAnchorEl] = createSignal<null | HTMLElement>(null);
-  const [globalData, setGlobalData] = createStore({ extraLangEntries: "", packDescription: "StarMaker Celestial Pack" });
+  const [globalData, setGlobalData] = createStore({ extraLangEntries: [] as ExtraLangEntry[], packDescription: "StarMaker Celestial Pack" });
 
   const selectedEntry = createMemo(() => entries.find((e) => e.id === selectedId()) ?? null);
   const selectedIdx = createMemo(() => entries.findIndex((e) => e.id === selectedId()));
@@ -71,10 +73,37 @@ function App() {
     }
   };
 
-  const addBody = (type: CelestialType) => {
-    const entry = createEntry(type);
+  const addBody = (type: CelestialType, enName: string, zhName: string) => {
+    if (!archive.path) {
+      setUi("status", "警告：请先选择 resourcepacks 文件夹再创建天体！");
+      setCreateDialogOpen(false);
+      return;
+    }
+
+    const registryName = enName.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+    
+    if (!registryName) {
+      setUi("status", "错误：英文名称无效！");
+      return;
+    }
+
+    const isDuplicate = entries.some(e => e.data.name === registryName || (e.type === 'biome' && e.data.biomeId === registryName));
+    if (isDuplicate) {
+      setUi("status", `错误：注册名 '${registryName}' 已存在！`);
+      return;
+    }
+
+    const entry = createEntry(type, { 
+      name: registryName, 
+      langEn: enName, 
+      langZh: zhName,
+      biomeId: registryName 
+    });
+    
     setEntries(produce((list) => void list.push(entry)));
     setSelectedId(entry.id);
+    setCreateDialogOpen(false);
+    setUi("status", `成功创建${TYPE_OPTIONS.find(o => o.id === type)?.label}: ${enName}`);
   };
 
   const removeBody = (id: string) => {
@@ -112,15 +141,21 @@ function App() {
   };
 
   const jsonText = createMemo(() => {
-    if (selectedId() === "__global__") {
-      return JSON.stringify({
-        global_settings: "全局设置",
-        pack_icon: "pack.png",
-        extra_lang_lines: globalData.extraLangEntries.split("\n").filter(Boolean)
+    const id = selectedId();
+    if (id === "__global__") {
+      return JSON.stringify({ 
+        pack: { 
+          pack_format: 3, 
+          description: globalData.packDescription || "StarMaker Celestial Pack" 
+        } 
       }, null, 2);
     }
     const entry = selectedEntry();
-    return entry ? JSON.stringify(buildPreview(entry.type, entry.data), null, 2) : "";
+    if (entry) {
+      return JSON.stringify(buildPreview(entry.type, entry.data), null, 2);
+    }
+
+    return "";
   });
 
   const pickArchive = async () => {
@@ -155,18 +190,18 @@ function App() {
       });
 
       const rawEntries = parseScannedEntries(files);
-      const { updatedEntries, extraLang } = applyLangFiles(files, rawEntries);
+      const { updatedEntries, extraLangEntries } = applyLangFiles(files, rawEntries); 
       const packDesc = extractPackDescription(files);
 
       if (updatedEntries.length > 0) {
         setEntries(updatedEntries);
-        setGlobalData("extraLangEntries", extraLang);
+        setGlobalData("extraLangEntries", extraLangEntries);
         setGlobalData("packDescription", packDesc);
         setSelectedId(updatedEntries[0].id);
         setUi("status", `已读取 ${updatedEntries.length} 个天体及本地化数据`);
       } else {
         setEntries([]);
-        setGlobalData("extraLangEntries", extraLang);
+        setGlobalData("extraLangEntries", extraLangEntries);
         setGlobalData("packDescription", packDesc);
         setSelectedId("__global__"); 
         setUi("status", "resourcepacks 中暂无天体，已打开全局设置");
@@ -289,13 +324,28 @@ function App() {
         <Paper elevation={0} sx={{ width: '25%', display: "flex", flexDirection: "column", borderRadius: 2, border: '1px solid #e5e7eb' }}>
           <Box sx={{ p: 2, display: "flex", justifyContent: "space-between", alignItems: "center", bgcolor: '#f9fafb', borderBottom: '1px solid #e5e7eb', borderTopLeftRadius: 8, borderTopRightRadius: 8 }}>
             <Typography variant="subtitle2" sx={{ fontWeight: "bold", color: 'text.secondary' }}>天体列表</Typography>
-            <IconButton size="small" color="primary" onClick={(e) => setAnchorEl(e.currentTarget)} sx={{ bgcolor: 'primary.light', color: 'primary.main', '&:hover': { bgcolor: 'primary.main', color: '#fff' } }}>
+            <IconButton 
+              size="small" 
+              color="primary" 
+              disabled={!archive.path} 
+              // ---------------------
+              onClick={() => setCreateDialogOpen(true)} 
+              sx={{
+                bgcolor: archive.path ? 'primary.light' : '#f5f5f5', 
+                color: archive.path ? 'primary.main' : '#bdbdbd', 
+                '&:hover': { bgcolor: archive.path ? 'primary.main' : '#f5f5f5', color: '#fff' } 
+              }}
+            >
               <AddIcon fontSize="small" />
             </IconButton>
             <Menu anchorEl={anchorEl()} open={Boolean(anchorEl())} onClose={() => setAnchorEl(null)}>
               <For each={TYPE_OPTIONS}>
                 {(opt) => (
-                  <MenuItem onClick={() => { addBody(opt.id); setAnchorEl(null); }}>
+                  <MenuItem onClick={() => { 
+                    setPendingType(opt.id as CelestialType);
+                    setCreateDialogOpen(true);
+                    setAnchorEl(null);
+                  }}>
                     {opt.label}
                   </MenuItem>
                 )}
@@ -320,7 +370,9 @@ function App() {
             
             <Show when={entries.length === 0}>
               <Box sx={{ p: 4, textAlign: 'center', color: 'text.disabled', fontSize: '14px' }}>
-                暂无天体数据<br/>请点击上方 + 号新建
+                <Show when={!archive.path} fallback="资源包内暂无天体，点击 + 号新建">
+                  请先点击上方按钮<br/>选择 resourcepacks 文件夹
+                </Show>
               </Box>
             </Show>
 
@@ -400,8 +452,13 @@ function App() {
         </Paper>
 
         <Paper elevation={0} sx={{ width: '30%', borderRadius: 2, border: '1px solid #e5e7eb', bgcolor: "#1e1e1e", display: 'flex', flexDirection: 'column', overflow: "hidden" }}>
-          <Box sx={{ p: 1.5, borderBottom: '1px solid #333', bgcolor: '#252526' }}>
-            <Typography variant="caption" sx={{ color: "#a3b3cc", fontWeight: 'bold' }}>JSON预览</Typography>
+          <Box sx={{ p: 1.5, borderBottom: '1px solid #333', bgcolor: '#252526', display: 'flex', justifyContent: 'space-between' }}>
+            <Typography variant="caption" sx={{ color: "#a3b3cc", fontWeight: 'bold' }}>
+              {selectedId() === "__global__" ? "pack.mcmeta 预览" : "JSON 预览"}
+            </Typography>
+            <Show when={selectedId() === "__global__"}>
+              <Chip label="LANG 文件不在此显示" size="small" sx={{ height: 18, fontSize: '10px', color: '#666' }} />
+            </Show>
           </Box>
           <Box sx={{ p: 2, flexGrow: 1, overflowY: "auto" }}>
             <pre style={{ margin: 0, color: "#9cdcfe", "font-family": '"JetBrains Mono", Consolas, monospace', "font-size": "13px", "line-height": "1.5" }}>
@@ -411,6 +468,12 @@ function App() {
         </Paper>
 
       </Container>
+
+      <CreateBodyDialog 
+        open={createDialogOpen()} 
+        onClose={() => setCreateDialogOpen(false)} 
+        onConfirm={addBody}
+      />
 
       <Show when={ui.status}>
         <Box sx={{ position: "fixed", bottom: 24, left: "50%", transform: "translateX(-50%)", zIndex: 9999, minWidth: "300px" }}>
@@ -490,10 +553,75 @@ function StarRow(props: {
   );
 }
 
+function LangEditorList(props: { 
+  entries: ExtraLangEntry[]; 
+  onChange: (newList: ExtraLangEntry[]) => void 
+}) {
+  const addRow = () => {
+    props.onChange([...props.entries, { key: "", en: "", zh: "" }]);
+  };
+
+  const updateRow = (index: number, field: keyof ExtraLangEntry, value: string) => {
+    const newList = [...props.entries];
+    newList[index] = { ...newList[index], [field]: value };
+    props.onChange(newList);
+  };
+
+  const removeRow = (index: number) => {
+    props.onChange(props.entries.filter((_, i) => i !== index));
+  };
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', gap: 1, mb: 1, px: 1 }}>
+        <Typography sx={{ flex: 1, fontWeight: 'bold', fontSize: 12 }}>键名 (Key)</Typography>
+        <Typography sx={{ flex: 1, fontWeight: 'bold', fontSize: 12 }}>英文 (EN)</Typography>
+        <Typography sx={{ flex: 1, fontWeight: 'bold', fontSize: 12 }}>中文 (ZH)</Typography>
+        <Box sx={{ width: 40 }} />
+      </Box>
+      <Stack spacing={1}>
+        <Index each={props.entries}>
+          {(item, i) => (
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+              <MuiTextField 
+                size="small" 
+                sx={{ flex: 1 }} 
+                value={item().key} 
+                onChange={(_, v) => updateRow(i, 'key', v)} 
+                placeholder="itemGroup.tab" 
+              />
+              <MuiTextField 
+                size="small" 
+                sx={{ flex: 1 }} 
+                value={item().en} 
+                onChange={(_, v) => updateRow(i, 'en', v)} 
+                placeholder="My Tab" 
+              />
+              <MuiTextField 
+                size="small" 
+                sx={{ flex: 1 }} 
+                value={item().zh} 
+                onChange={(_, v) => updateRow(i, 'zh', v)} 
+                placeholder="我的标签页" 
+              />
+              <IconButton size="small" color="error" onClick={() => removeRow(i)}>
+                <DeleteIcon fontSize="inherit" />
+              </IconButton>
+            </Box>
+          )}
+        </Index>
+        <Button startIcon={<AddIcon />} onClick={addRow} variant="text" size="small">
+          添加本地化条目
+        </Button>
+      </Stack>
+    </Box>
+  );
+}
+
 function GlobalEditor(props: {
   data: any;
-  update: (key: "extraLangEntries" | "packDescription", value: string) => void;
-  archivePath: string | null;
+  update: (key: "extraLangEntries" | "packDescription", value: any) => void; 
+  archivePath: string | null; 
   setUi: (key: "status" | "isSaving", value: any) => void;
   imageRefreshToken: number;
   onRefreshImage: () => void;
@@ -538,7 +666,7 @@ function GlobalEditor(props: {
             fullWidth
             label="资源包描述 (显示在游戏资源包列表中)"
             value={props.data.packDescription}
-            onChange={(e) => props.update("packDescription", e.target.value)}
+            onChange={(_, v) => props.update("packDescription", v)}
           />
         </Paper>
       </EditorSection>
@@ -561,16 +689,11 @@ function GlobalEditor(props: {
         </Paper>
       </EditorSection>
 
-      <EditorSection title="全局本地化">
-        <Paper variant="outlined" sx={{ p: 2.5, bgcolor: '#fff' }}>
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            在这里添加不属于任何天体的额外本地化字段。
-          </Typography>
-          <MuiTextField
-            fullWidth multiline rows={8}
-            label="额外 Lang 条目 (如: itemGroup.starmaker=星体)"
-            value={props.data.extraLangEntries}
-            onChange={(e) => props.update("extraLangEntries", e.target.value)}
+      <EditorSection title="全局本地化 (Lang)">
+        <Paper variant="outlined" sx={{ p: 2, bgcolor: '#fff' }}>
+          <LangEditorList 
+            entries={props.data.extraLangEntries} 
+            onChange={(newList) => props.update("extraLangEntries", newList)} 
           />
         </Paper>
       </EditorSection>
@@ -635,16 +758,9 @@ function BodyEditor(props: {
           <FormRow>
             <Cell>
               <TextCell
-                label="英文名称 (自动决定注册名)"
+                label="英文名称"
                 value={d().langEn}
-                onInput={(v) => {
-                  u("langEn", v);
-                  const autoName = v.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
-                  if (autoName) {
-                    if (isBiome()) u("biomeId", autoName);
-                    else u("name", autoName);
-                  }
-                }}
+                onInput={(v) => u("langEn", v)}
               />
             </Cell>
             <Cell><TextCell label="中文名称" value={d().langZh} onInput={(v) => u("langZh", v)} /></Cell>
@@ -806,9 +922,12 @@ function BodyEditor(props: {
         </EditorSection>
 
         <EditorSection title="生物群系引用">
-          <FormStack>
-            <TextCell label="群系 ID" value={d().biomeId} onInput={(v) => u("biomeId", v)} />
-          </FormStack>
+          <MultiTagField 
+            label="生物群系 ID 列表" 
+            value={d().biomeId} 
+            onChange={(v) => u("biomeId", v)}
+            placeholder="输入群系 ID 后按回车"
+          />
         </EditorSection>
       </Show>
 
@@ -827,14 +946,28 @@ function BodyEditor(props: {
             </FormRow>
             <FormRow>
               <Cell><TextCell label="阶数 (Tier)" value={d().tier} onInput={(v) => u("tier", v)} /></Cell>
-              <Cell><TextCell label="石块类型" value={d().stoneBlock} onInput={(v) => u("stoneBlock", v)} /></Cell>
-              <Cell><TextCell label="矿物方块" value={d().oreBlock} onInput={(v) => u("oreBlock", v)} /></Cell>
-            </FormRow>
-            <FormRow>
               <Cell><TextCell label="太阳亮度" value={d().sunBrightness} onInput={(v) => u("sunBrightness", v)} /></Cell>
               <Cell><TextCell label="星星亮度" value={d().starBrightness} onInput={(v) => u("starBrightness", v)} /></Cell>
+            </FormRow>
+            <FormRow>
               <Cell><ToggleCell label="太阳辐射" checked={d().solarRadiation} onChange={(c) => u("solarRadiation", c)} /></Cell>
               <Cell><ToggleCell label="不可登陆" checked={d().unreachable} onChange={(c) => u("unreachable", c)} /></Cell>
+            </FormRow>
+            <FormRow>
+              <Cell>
+                <MultiTagField 
+                  label="石块类型" 
+                  value={d().stoneBlock} 
+                  onChange={(v) => u("stoneBlock", v)}
+                />
+              </Cell>
+              <Cell>
+                <MultiTagField 
+                  label="矿物方块" 
+                  value={d().oreBlock} 
+                  onChange={(v) => u("oreBlock", v)}
+                />
+              </Cell>
             </FormRow>
           </FormStack>
         </EditorSection>
@@ -858,16 +991,6 @@ function BodyEditor(props: {
             <ColorCell label="树叶颜色" r={d().foliageR} g={d().foliageG} b={d().foliageB} onRGBChange={(r, g, b) => { u("foliageR", r); u("foliageG", g); u("foliageB", b); }} />
             <ColorCell label="草颜色" r={d().grassR} g={d().grassG} b={d().grassB} onRGBChange={(r, g, b) => { u("grassR", r); u("grassG", g); u("grassB", b); }} />
             <FormRow>
-              <Cell><TextCell label="矿物方块" value={d().oreBlock} onInput={(v) => u("oreBlock", v)} /></Cell>
-              <Cell><TextCell label="替换方块" value={d().replacedBlock} onInput={(v) => u("replacedBlock", v)} /></Cell>
-            </FormRow>
-            <FormRow>
-              <Cell><TextCell label="矿脉方块数" value={d().blockCount} onInput={(v) => u("blockCount", v)} /></Cell>
-              <Cell><TextCell label="最低 Y" value={d().minY} onInput={(v) => u("minY", v)} /></Cell>
-              <Cell><TextCell label="最高 Y" value={d().maxY} onInput={(v) => u("maxY", v)} /></Cell>
-              <Cell><TextCell label="每区块数量" value={d().amountPerChunk} onInput={(v) => u("amountPerChunk", v)} /></Cell>
-            </FormRow>
-            <FormRow>
               <Cell><TextCell label="草方块" value={d().grassBlock} onInput={(v) => u("grassBlock", v)} /></Cell>
               <Cell><TextCell label="地面方块" value={d().groundBlock} onInput={(v) => u("groundBlock", v)} /></Cell>
               <Cell><TextCell label="草数量" value={d().grassCount} onInput={(v) => u("grassCount", v)} /></Cell>
@@ -876,6 +999,22 @@ function BodyEditor(props: {
               <Cell><ToggleCell label="允许水上生草" checked={d().onWater} onChange={(c) => u("onWater", c)} /></Cell>
               <Cell><TextCell label="湖泊液体方块" value={d().liquidBlock} onInput={(v) => u("liquidBlock", v)} /></Cell>
               <Cell><TextCell label="湖泊数量" value={d().quantity} onInput={(v) => u("quantity", v)} /></Cell>
+            </FormRow>
+            <FormRow>
+              <Cell><TextCell label="矿脉方块数" value={d().blockCount} onInput={(v) => u("blockCount", v)} /></Cell>
+              <Cell><TextCell label="最低 Y" value={d().minY} onInput={(v) => u("minY", v)} /></Cell>
+              <Cell><TextCell label="最高 Y" value={d().maxY} onInput={(v) => u("maxY", v)} /></Cell>
+              <Cell><TextCell label="每区块数量" value={d().amountPerChunk} onInput={(v) => u("amountPerChunk", v)} /></Cell>
+            </FormRow>
+            <FormRow>
+              <Cell>
+                <MultiTagField 
+                  label="矿物方块列表" 
+                  value={d().oreBlock} 
+                  onChange={(v) => u("oreBlock", v)}
+                />
+              </Cell>
+              <Cell><TextCell label="替换方块" value={d().replacedBlock} onInput={(v) => u("replacedBlock", v)} /></Cell>
             </FormRow>
           </FormStack>
         </EditorSection>

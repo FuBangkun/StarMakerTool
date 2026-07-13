@@ -1,6 +1,10 @@
 import type { BodyData, CelestialType } from "./types";
 import { parseFloat, parseInteger } from "./utils";
 
+function splitToCleanArray(str: string): string[] {
+  return str.split(",").map(s => s.trim()).filter(Boolean);
+}
+
 function buildSystemPreview(d: BodyData) {
   const stars = d.stars.map((s) => ({
     name: s.name,
@@ -18,6 +22,16 @@ function buildSystemPreview(d: BodyData) {
 }
 
 function buildBiomePreview(d: BodyData) {
+  const ores = splitToCleanArray(d.oreBlock);
+  const oregen = ores.length > 0 ? ores.map(block => ({
+    ore_block: block,
+    replaced_block: d.replacedBlock,
+    block_count: parseInteger(d.blockCount),
+    minY: parseInteger(d.minY),
+    maxY: parseInteger(d.maxY),
+    amount_per_chunk: parseInteger(d.amountPerChunk),
+  })) : [];
+
   return {
     persistance: parseInteger(d.persistance),
     octaves: parseInteger(d.octaves),
@@ -29,16 +43,7 @@ function buildBiomePreview(d: BodyData) {
     grass_color: [parseInteger(d.grassR), parseInteger(d.grassG), parseInteger(d.grassB)],
     surface_block: d.surfaceBlock,
     subsurface_block: d.subsurfaceBlock,
-    oregen: [
-      {
-        ore_block: d.oreBlock,
-        replaced_block: d.replacedBlock,
-        block_count: parseInteger(d.blockCount),
-        minY: parseInteger(d.minY),
-        maxY: parseInteger(d.maxY),
-        amount_per_chunk: parseInteger(d.amountPerChunk),
-      },
-    ],
+    oregen: oregen,
     grassgen: [
       {
         grass_block: d.grassBlock,
@@ -87,7 +92,7 @@ function buildBodyBase(d: BodyData) {
       meteorFrequency: parseFloat(d.meteorFrequency),
       fallDamageModifier: parseFloat(d.fallDamageModifier),
     },
-    biomes: [d.biomeId],
+    biomes: splitToCleanArray(d.biomeId),
     sun_size: parseFloat(d.stars[0]?.starSize ?? "1"),
     precipitation: d.precipitation,
     unreachable: d.unreachable,
@@ -95,6 +100,9 @@ function buildBodyBase(d: BodyData) {
 }
 
 function buildAsteroidPreview(d: BodyData) {
+  const ores = splitToCleanArray(d.oreBlock);
+  const oregen = ores.map(block => ({ ore_block: block }));
+
   return {
     parent_planet: d.parentPlanet,
     orbit_data: {
@@ -112,8 +120,8 @@ function buildAsteroidPreview(d: BodyData) {
     tier: parseInteger(d.tier),
     sun_size: parseFloat(d.stars[0]?.starSize ?? "1"),
     unreachable: d.unreachable,
-    asteroid_blocks: [d.stoneBlock],
-    oregen: [{ ore_block: d.oreBlock }],
+    asteroid_blocks: splitToCleanArray(d.stoneBlock),
+    oregen: oregen,
   };
 }
 

@@ -204,3 +204,9 @@ export function createEntry(type: CelestialType, overrides?: Partial<BodyData>):
     data: { ...DEFAULT_BODY, name: `${type}_${_typeCounters[type]}`, ...overrides },
   };
 }
+
+export interface ExtraLangEntry {
+  key: string;
+  en: string;
+  zh: string;
+}
